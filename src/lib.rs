@@ -35,7 +35,7 @@ use prelude::*;
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 use std::{env, fs, io, path::PathBuf};
-use tui::{state::State, ui::Tab, Tui};
+use tui::{a11y, state::State, ui::Tab, Tui};
 
 /// Runs binsider.
 pub fn run(mut args: Args) -> Result<()> {
@@ -104,6 +104,17 @@ pub fn start_tui(analyzer: Analyzer, args: Args) -> Result<()> {
                 state.run_command(Command::from(mouse_event), tui.events.sender.clone())?;
             }
             Event::Resize(_, _) => {}
+            Event::Sequence(sequence) => {
+                let actions = tui.client.as_ref().map(|client| {
+                    client.feed(&sequence.to_bytes());
+                    client.drain_actions()
+                });
+                for action in actions.unwrap_or_default() {
+                    if a11y::act(&mut state, action)? {
+                        state.run_command(Command::ShowDetails, tui.events.sender.clone())?;
+                    }
+                }
+            }
             Event::FileStrings(strings) => {
                 state.strings_loaded = true;
                 state.analyzer.strings = Some(strings?.into_iter().map(|(v, l)| (l, v)).collect());

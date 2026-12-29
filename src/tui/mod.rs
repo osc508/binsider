@@ -1,3 +1,9 @@
+/// Screen reader support.
+pub mod a11y;
+
+/// Turns the regions of widgets into elements for screen readers.
+mod regions;
+
 /// Application state handler.
 pub mod state;
 
@@ -15,6 +21,7 @@ pub mod command;
 
 use crate::error::{Error, Result};
 use event::EventHandler;
+use osc508::Client;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
@@ -27,7 +34,6 @@ use std::{io, panic};
 ///
 /// It is responsible for setting up the terminal,
 /// initializing the interface and handling the draw events.
-#[derive(Debug)]
 pub struct Tui<B: Backend> {
     /// Interface to the Terminal.
     terminal: Terminal<B>,
@@ -35,6 +41,8 @@ pub struct Tui<B: Backend> {
     pub events: EventHandler,
     /// Is the interface paused?
     pub paused: bool,
+    /// Tells the terminal's screen readers what's on screen, once the interface has started.
+    pub client: Option<Client>,
 }
 
 impl<B> Tui<B>
@@ -48,6 +56,7 @@ where
             terminal,
             events,
             paused: false,
+            client: None,
         }
     }
 
@@ -67,6 +76,10 @@ where
         }));
         self.terminal.hide_cursor()?;
         self.terminal.clear()?;
+        match &self.client {
+            Some(client) => client.resume(),
+            None => self.client = Some(Client::start(env!("CARGO_PKG_NAME"))),
+        }
         Ok(())
     }
 
@@ -76,6 +89,9 @@ where
     /// [`rendering`]: crate::ui:render
     pub fn draw(&mut self, app: &mut State) -> Result<()> {
         self.terminal.draw(|frame| ui::render(app, frame))?;
+        if let Some(client) = &self.client {
+            a11y::publish(client, app);
+        }
         Ok(())
     }
 
@@ -88,13 +104,15 @@ where
     pub fn toggle_pause(&mut self) -> Result<()> {
         self.paused = !self.paused;
         if self.paused {
+            self.events.key_input_disabled.store(true, Ordering::SeqCst);
+            self.suspend_client();
             Self::reset()?;
         } else {
             self.init()?;
         }
         self.events
             .key_input_disabled
-            .store(self.paused, Ordering::Relaxed);
+            .store(self.paused, Ordering::SeqCst);
         Ok(())
     }
 
@@ -108,14 +126,23 @@ where
         Ok(())
     }
 
+    /// Takes the tree away. Nothing else may be reading the terminal by now.
+    fn suspend_client(&self) {
+        self.events.wait_until_quiet();
+        if let Some(client) = &self.client {
+            client.suspend();
+        }
+    }
+
     /// Exits the terminal interface.
     ///
     /// It disables the raw mode and reverts back the terminal properties.
     pub fn exit(&mut self) -> Result<()> {
+        self.events.stop();
+        self.suspend_client();
         terminal::disable_raw_mode()?;
         ratatui::crossterm::execute!(io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
         self.terminal.show_cursor()?;
-        self.events.stop();
         Ok(())
     }
 }

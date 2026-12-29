@@ -3,6 +3,7 @@ use std::sync::mpsc;
 
 use crate::error::{Error, Result};
 use crate::prelude::Analyzer;
+use crate::tui::a11y::Drawn;
 use crate::tui::command::*;
 use crate::tui::event::Event;
 use crate::tui::ui::{Tab, ELF_INFO_TABS, MAIN_TABS};
@@ -53,6 +54,8 @@ pub struct State<'a> {
     pub accent_color: Color,
     /// Logo widget.
     pub logo: Logo,
+    /// What the last frame drew.
+    pub drawn: Drawn,
 }
 
 impl<'a> State<'a> {
@@ -77,6 +80,7 @@ impl<'a> State<'a> {
             headers_scroll_index: 0,
             accent_color: accent_color.unwrap_or(Color::White),
             logo: Logo::default(),
+            drawn: Drawn::default(),
         };
         state.handle_tab()?;
         Ok(state)
@@ -511,6 +515,15 @@ impl<'a> State<'a> {
                 ("Tab", "Next"),
                 ("q", "Quit"),
             ],
+        }
+    }
+
+    /// Returns what the table on the current tab shows.
+    pub fn table_title(&self) -> &'static str {
+        match self.tab {
+            Tab::StaticAnalysis => ELF_INFO_TABS[self.info_index].title(),
+            Tab::Strings => "Strings",
+            _ => "Dependencies",
         }
     }
 

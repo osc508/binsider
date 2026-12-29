@@ -1,12 +1,16 @@
-use crate::{elf::Info, tui::state::State};
+use crate::{
+    elf::Info,
+    tui::a11y::{Drawn, Panel},
+    tui::state::State,
+};
 use ansi_to_tui::IntoText;
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Margin, Position, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span, Text},
     widgets::{
-        Block, Borders, Cell, Clear, Paragraph, Row, Scrollbar, ScrollbarOrientation,
-        ScrollbarState, Table, TableState, Tabs, Wrap,
+        Block, Borders, Cell, Clear, Paragraph, Region, Row, Scrollbar, ScrollbarOrientation,
+        ScrollbarState, Table, TableState, Tabs, WidgetRegions, Wrap,
     },
     Frame,
 };
@@ -22,7 +26,7 @@ pub const MAIN_TABS: &[&str] = Tab::get_headers();
 const STRINGS_HEADERS: &[&str] = &["Location", "String"];
 
 /// Maximum number of elements to show in table/list.
-const LIST_LIMIT: usize = 100;
+pub(crate) const LIST_LIMIT: usize = 100;
 
 /// Titles of the ELF info tabs.
 pub const ELF_INFO_TABS: &[Info] = &[
@@ -72,6 +76,7 @@ impl From<usize> for Tab {
 
 /// Renders the user interface widgets.
 pub fn render(state: &mut State, frame: &mut Frame) {
+    state.drawn = Drawn::default();
     if !state.logo.is_rendered && state.analyzer.files.len() == 1 {
         let area = frame.area();
         let (logo_width, logo_height) = state.logo.get_size();
@@ -124,7 +129,8 @@ pub fn render(state: &mut State, frame: &mut Frame) {
                     .add_modifier(Modifier::BOLD)
                     .fg(state.accent_color),
             );
-        frame.render_widget(tabs, chunks[0]);
+        frame.render_widget(&tabs, chunks[0]);
+        state.drawn.tabs = Some(tabs.regions(chunks[0], &()));
         let mut files = Vec::new();
         for (i, file) in state.analyzer.files.iter().enumerate() {
             if i != state.analyzer.files.len() - 1 {
@@ -423,6 +429,8 @@ pub fn render_general_info(state: &mut State, frame: &mut Frame, rect: Rect) {
         state.general_scroll_index = max_height + 2;
     }
 
+    let panel = Panel::new("File", &lines, info_area);
+    state.drawn.panels.push(panel);
     frame.render_widget(
         Paragraph::new(lines)
             .block(
@@ -443,7 +451,7 @@ pub fn render_general_info(state: &mut State, frame: &mut Frame, rect: Rect) {
                     .title_alignment(Alignment::Center)
                     .border_style(Style::default().fg(Color::Rgb(100, 100, 100))),
             )
-            .scroll((state.general_scroll_index as u16, 0))
+            .scroll((state.general_scroll_index, 0))
             .wrap(Wrap { trim: true }),
         info_area,
     );
@@ -497,7 +505,8 @@ pub fn render_general_info(state: &mut State, frame: &mut Frame, rect: Rect) {
         .map(Row::new)
         .collect::<Vec<Row>>();
 
-    frame.render_stateful_widget(
+    let table = render_table(
+        frame,
         Table::new(
             items.clone(),
             &[
@@ -543,6 +552,7 @@ pub fn render_general_info(state: &mut State, frame: &mut Frame, rect: Rect) {
         table_area,
         &mut state.list.state,
     );
+    state.drawn.table = Some(table);
     frame.render_stateful_widget(
         Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(Some("↑"))
@@ -621,6 +631,8 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
         if max_height + 3 < state.headers_scroll_index {
             state.headers_scroll_index = max_height + 3;
         }
+        let panel = Panel::new("File Headers", &headers, chunks[0]);
+        state.drawn.panels.push(panel);
         frame.render_widget(
             Paragraph::new(headers)
                 .block(
@@ -638,7 +650,7 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
                             }
                         }),
                 )
-                .scroll((state.headers_scroll_index as u16, 0))
+                .scroll((state.headers_scroll_index, 0))
                 .wrap(Wrap { trim: true }),
             chunks[0],
         );
@@ -656,6 +668,8 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
         if max_height + 2 < state.notes_scroll_index {
             state.notes_scroll_index = max_height + 2;
         }
+        let panel = Panel::new("Notes", &notes, chunks[1]);
+        state.drawn.panels.push(panel);
         frame.render_widget(
             Paragraph::new(notes)
                 .block(
@@ -671,7 +685,7 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
                             Color::Rgb(100, 100, 100)
                         })),
                 )
-                .scroll((state.notes_scroll_index as u16, 0))
+                .scroll((state.notes_scroll_index, 0))
                 .wrap(Wrap { trim: true }),
             chunks[1],
         );
@@ -728,7 +742,8 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
                     }))
                 }))
             });
-        frame.render_stateful_widget(
+        let table = render_table(
+            frame,
             Table::new(
                 items,
                 &[Constraint::Percentage(
@@ -766,6 +781,7 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
             area,
             &mut table_state,
         );
+        state.drawn.table = Some(table);
         render_cursor(state, area, frame);
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
@@ -803,7 +819,8 @@ pub fn render_static_analysis(state: &mut State, frame: &mut Frame, rect: Rect) 
                     .add_modifier(Modifier::BOLD)
                     .fg(state.accent_color),
             );
-        frame.render_widget(tabs, chunks[1]);
+        frame.render_widget(&tabs, chunks[1]);
+        state.drawn.info_tabs = Some(tabs.regions(chunks[1], &()));
         render_details(state, rect, frame);
     }
 }
@@ -829,6 +846,8 @@ pub fn render_strings(state: &mut State, frame: &mut Frame, rect: Rect) {
         .unwrap_or_default()
         + 1;
     if !state.strings_loaded {
+        let panel = Panel::new("Strings", &["Loading".into()], rect);
+        state.drawn.panels.push(panel);
         frame.render_widget(Block::bordered(), rect);
         frame.render_widget(
             Paragraph::new("Loading...".italic()).alignment(Alignment::Center),
@@ -842,7 +861,8 @@ pub fn render_strings(state: &mut State, frame: &mut Frame, rect: Rect) {
     let mut list_state = TableState::default();
     list_state.select(Some(selected_index % LIST_LIMIT));
     let max_row_width = rect.width.saturating_sub(4) as usize;
-    frame.render_stateful_widget(
+    let table = render_table(
+        frame,
         Table::new(
             items.map(|items| {
                 Row::new(vec![Cell::from({
@@ -910,6 +930,7 @@ pub fn render_strings(state: &mut State, frame: &mut Frame, rect: Rect) {
         rect,
         &mut list_state,
     );
+    state.drawn.table = Some(table);
     render_cursor(state, rect, frame);
     render_details(state, rect, frame);
     frame.render_stateful_widget(
@@ -922,6 +943,12 @@ pub fn render_strings(state: &mut State, frame: &mut Frame, rect: Rect) {
         }),
         &mut ScrollbarState::new(items_len).position(selected_index),
     );
+}
+
+/// Renders a table, and returns what it says is where.
+fn render_table(frame: &mut Frame, table: Table, area: Rect, state: &mut TableState) -> Region {
+    frame.render_stateful_widget(&table, area, state);
+    table.regions(area, state)
 }
 
 /// Renders the cursor.
@@ -1000,6 +1027,9 @@ fn render_details(state: &mut State<'_>, area: Rect, frame: &mut Frame<'_>) {
                 lines
             })
             .collect();
+        let details = items.iter().zip(headers);
+        let details = details.map(|(value, header)| format!("{header}: {value}"));
+        state.drawn.details = Some(details.collect());
         let popup = Popup::new(Text::from(lines)).title(Line::from(vec![
             "|".fg(Color::Rgb(100, 100, 100)),
             "Details".fg(state.accent_color).bold(),
@@ -1032,6 +1062,8 @@ pub fn render_dynamic_analysis(state: &mut State, frame: &mut Frame, rect: Rect)
                 ]),
             ]
         };
+        let panel = Panel::new("System Calls", &lines, rect);
+        state.drawn.panels.push(panel);
         frame.render_widget(
             Paragraph::new(Text::from(lines))
                 .block(Block::bordered())
@@ -1048,6 +1080,12 @@ pub fn render_dynamic_analysis(state: &mut State, frame: &mut Frame, rect: Rect)
         if max_height < state.dynamic_scroll_index {
             state.dynamic_scroll_index = max_height;
         }
+        // Only what's in view, because there can be more than fits in a tree.
+        let calls = &state.analyzer.system_calls;
+        let start = state.dynamic_scroll_index.min(calls.len());
+        let end = (start + rect.height.saturating_sub(2) as usize).min(calls.len());
+        let panel = Panel::new("System Calls", &calls[start..end], rect);
+        state.drawn.panels.push(panel);
 
         frame.render_widget(
             Paragraph::new(
@@ -1083,7 +1121,7 @@ pub fn render_dynamic_analysis(state: &mut State, frame: &mut Frame, rect: Rect)
                     )
                     .title_bottom(get_input_line(state)),
             )
-            .scroll((state.dynamic_scroll_index as u16, 0)),
+            .scroll((state.dynamic_scroll_index, 0)),
             rect,
         );
 
@@ -1109,6 +1147,7 @@ pub fn render_dynamic_analysis(state: &mut State, frame: &mut Frame, rect: Rect)
                 .into_iter()
                 .filter(|v| v.width() != 0)
                 .collect::<Vec<Line>>();
+            state.drawn.details = Some(summary.iter().map(ToString::to_string).collect());
             let popup = Popup::new(Text::from(summary)).title(Line::from(vec![
                 "|".fg(Color::Rgb(100, 100, 100)),
                 "Details".fg(state.accent_color).bold(),

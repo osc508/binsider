@@ -1,7 +1,7 @@
 use crate::error::Result;
 use crate::TraceData;
 use ratatui::crossterm::event::{
-    self, Event as CrosstermEvent, KeyEvent, KeyEventKind, MouseEvent,
+    self, Event as CrosstermEvent, KeyEvent, KeyEventKind, MouseEvent, Sequence,
 };
 use std::path::PathBuf;
 use std::sync::{
@@ -22,6 +22,8 @@ pub enum Event {
     Mouse(MouseEvent),
     /// Terminal resize.
     Resize(u16, u16),
+    /// A message from the terminal, which can be for OSC 508.
+    Sequence(Sequence),
     /// Result of `strings` call.
     FileStrings(Result<Vec<(String, u64)>>),
     /// Trace system calls.
@@ -46,6 +48,8 @@ pub struct EventHandler {
     pub key_input_disabled: Arc<AtomicBool>,
     /// Is it listening for events?
     running: Arc<AtomicBool>,
+    /// Is it waiting for terminal events, or reading one?
+    reading: Arc<AtomicBool>,
 }
 
 impl EventHandler {
@@ -55,17 +59,23 @@ impl EventHandler {
         let (sender, receiver) = mpsc::channel();
         let key_input_disabled = Arc::new(AtomicBool::new(false));
         let running = Arc::new(AtomicBool::new(true));
+        let reading = Arc::new(AtomicBool::new(false));
         let handler = {
             let sender = sender.clone();
             let key_input_disabled = key_input_disabled.clone();
             let running = running.clone();
+            let reading = reading.clone();
             thread::spawn(move || {
                 let mut last_tick = Instant::now();
-                while running.load(Ordering::Relaxed) {
+                while running.load(Ordering::SeqCst) {
                     let timeout = tick_rate
                         .checked_sub(last_tick.elapsed())
                         .unwrap_or(tick_rate);
-                    if key_input_disabled.load(Ordering::Relaxed) {
+                    // Set before looking at the flags, so that wait_until_quiet can't miss it.
+                    reading.store(true, Ordering::SeqCst);
+                    if key_input_disabled.load(Ordering::SeqCst) || !running.load(Ordering::SeqCst)
+                    {
+                        reading.store(false, Ordering::SeqCst);
                         thread::sleep(timeout);
                         continue;
                     } else if event::poll(timeout).expect("no events available") {
@@ -76,10 +86,12 @@ impl EventHandler {
                             CrosstermEvent::Key(_) => Ok(()),
                             CrosstermEvent::Mouse(e) => sender.send(Event::Mouse(e)),
                             CrosstermEvent::Resize(w, h) => sender.send(Event::Resize(w, h)),
-                            _ => unimplemented!(),
+                            CrosstermEvent::Sequence(s) => sender.send(Event::Sequence(s)),
+                            _ => Ok(()),
                         }
                         .expect("failed to send terminal event")
                     }
+                    reading.store(false, Ordering::SeqCst);
 
                     if last_tick.elapsed() >= tick_rate {
                         sender.send(Event::Tick).expect("failed to send tick event");
@@ -94,6 +106,7 @@ impl EventHandler {
             handler,
             key_input_disabled,
             running,
+            reading,
         }
     }
 
@@ -107,6 +120,13 @@ impl EventHandler {
 
     /// Stops the event listener.
     pub fn stop(&self) {
-        self.running.store(false, Ordering::Relaxed);
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Waits until the handler is done with the terminal, after it has been stopped or paused.
+    pub fn wait_until_quiet(&self) {
+        while self.reading.load(Ordering::SeqCst) && !self.handler.is_finished() {
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }
