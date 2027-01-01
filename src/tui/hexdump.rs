@@ -17,7 +17,7 @@ pub fn describe(state: &State<'_>) -> (Vec<Element>, String) {
     let Some(view) = heh.view() else {
         let too_small = Element {
             label: Some("The terminal is too small for the hexdump".into()),
-            ..Element::new(Role::Alert, "too small")
+            ..Element::new(Role::Text, "too small")
         };
         return (vec![too_small], "too small".into());
     };
