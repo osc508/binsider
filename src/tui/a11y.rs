@@ -11,6 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::{Region, RegionKind};
 
+use super::hexdump;
 use super::regions::{self, bounds};
 use super::state::State;
 use super::ui::{Tab, LIST_LIMIT, MAIN_TABS};
@@ -64,12 +65,9 @@ pub fn publish(client: &Client, state: &State<'_>) {
     };
 }
 
-/// Describes the last frame. `None` for the logo, and for the hexdump, which is drawn by heh.
+/// Describes the last frame. `None` for the logo.
 fn tree(state: &State<'_>) -> Option<Tree> {
     let drawn = &state.drawn;
-    if state.tab == Tab::Hexdump {
-        return None;
-    }
 
     // From regions.
     let tab_list = |region: &Region, key: &str, label: &str| {
@@ -79,6 +77,12 @@ fn tree(state: &State<'_>) -> Option<Tree> {
         })
     };
     let mut children = vec![tab_list(drawn.tabs.as_ref()?, "tabs", "Views")];
+    if state.tab == Tab::Hexdump {
+        let (hexdump, focus) = hexdump::describe(state);
+        children.extend(hexdump);
+        children.push(keys(state));
+        return Some(program(children, focus));
+    }
     let info_tabs = drawn.info_tabs.as_ref();
     let info_tabs = info_tabs.map(|region| tab_list(region, "info", "Tables"));
     let table = drawn.table.as_ref().map(|region| table(state, region));
@@ -117,14 +121,7 @@ fn tree(state: &State<'_>) -> Option<Tree> {
     }
     children.extend(info_tabs);
     children.extend(table);
-    let keys = state.get_key_bindings();
-    let keys = keys
-        .iter()
-        .map(|(key, does)| format!("{}: {does}", key.trim()));
-    children.push(Element {
-        label: Some(keys.collect::<Vec<_>>().join(", ")),
-        ..Element::new(Role::Text, "keys")
-    });
+    children.push(keys(state));
     if let Some(details) = &drawn.details {
         // A string can be longer than a label.
         let lines = details.iter().flat_map(|line| split_text(line));
@@ -147,15 +144,31 @@ fn tree(state: &State<'_>) -> Option<Tree> {
     } else {
         listed.or_else(|| panel(0))
     };
-    Some(Tree {
+    Some(program(children, focus.unwrap_or_else(|| "tabs".into())))
+}
+
+fn program(children: Vec<Element>, focus: String) -> Tree {
+    Tree {
         root: Element {
             label: Some("binsider".into()),
             children,
             ..Element::new(Role::Group, "binsider")
         },
-        focus: focus.unwrap_or_else(|| "tabs".into()),
+        focus,
         ..Tree::default()
-    })
+    }
+}
+
+/// The keys at the bottom.
+fn keys(state: &State<'_>) -> Element {
+    let keys = state.get_key_bindings();
+    let keys = keys
+        .iter()
+        .map(|(key, does)| format!("{}: {does}", key.trim()));
+    Element {
+        label: Some(keys.collect::<Vec<_>>().join(", ")),
+        ..Element::new(Role::Text, "keys")
+    }
 }
 
 /// The table's element. The table only gets the page of items that the selected one is on, and
@@ -230,6 +243,8 @@ pub fn act(state: &mut State<'_>, action: Action) -> Result<bool> {
     } else if let Some(info) = index("info/Tab ") {
         state.info_index = info;
         state.handle_tab()?;
+    } else if let Some(offset) = hexdump::offset(&action.key) {
+        state.analyzer.heh.move_to(offset);
     } else if let Some(row) = shown_row(state, &action.key) {
         state.list.state.select(Some(row));
         state.block_index = 2;

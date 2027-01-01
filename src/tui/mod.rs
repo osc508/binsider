@@ -1,6 +1,9 @@
 /// Screen reader support.
 pub mod a11y;
 
+/// Describes the hexdump to screen readers.
+mod hexdump;
+
 /// Turns the regions of widgets into elements for screen readers.
 mod regions;
 
