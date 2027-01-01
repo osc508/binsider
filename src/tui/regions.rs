@@ -1,7 +1,7 @@
 //! Turns what a Ratatui widget says about its regions into OSC 508 elements. Nothing here is
 //! about this program, so it could be a library.
 
-use osc508::{Bounds, Element, Role};
+use osc508::{one_line, Bounds, Element, Role};
 use ratatui::{
     layout::Rect,
     widgets::{Region, RegionKind},
@@ -87,7 +87,7 @@ pub fn bounds(area: Rect) -> Option<Bounds> {
 
 /// Puts text that's apart on the screen into one label, so that it's read with pauses.
 fn join<'a>(parts: impl Iterator<Item = &'a str>) -> String {
-    let parts = parts.map(str::trim).filter(|part| !part.is_empty());
+    let parts = parts.map(one_line).filter(|part| !part.is_empty());
     parts.collect::<Vec<_>>().join(", ")
 }
 

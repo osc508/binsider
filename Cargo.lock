@@ -1697,9 +1697,9 @@ dependencies = [
 
 [[package]]
 name = "osc508"
-version = "0.3.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f682a73623e3026d087029d31c8e2f93167e0941f75b506b4b8ac3c011f5e251"
+checksum = "d85ba602c20ecd15ea0c934dfddd2e0aa863fd5874bc788b591fbe495d15b879"
 dependencies = [
  "base64",
  "crossterm_winapi",

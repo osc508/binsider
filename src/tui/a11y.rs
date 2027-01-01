@@ -4,7 +4,9 @@
 //! [`regions::element`] turns those into elements. What's here is what only binsider knows, such
 //! as what identifies a row, and the parts of the screen that are plain text.
 
-use osc508::{Action, ActionKind, ActionName, Client, Element, Role, Selection, Tree};
+use osc508::{
+    split_text, Action, ActionKind, ActionName, Client, Element, Popup, Role, Selection, Tree,
+};
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::{Region, RegionKind};
@@ -90,26 +92,29 @@ fn tree(state: &State<'_>) -> Option<Tree> {
         bounds: bounds(panel.area),
         ..Element::new(Role::Document, panel.title)
     }));
+    let row = table.as_ref().and_then(regions::selected);
+    // Where the focus is if nothing else has it.
+    let mut listed = row.clone();
     let searchable = matches!(state.tab, Tab::StaticAnalysis | Tab::Strings);
     if searchable || state.system_calls_loaded {
-        let caret = state.input.cursor();
         // It's on the bottom border of what it searches.
         let searched = drawn.table.as_ref().map(|table| table.area);
         let searched = searched.or(drawn.panels.first().map(|panel| panel.area));
         let search_area = searched.and_then(|area| area.rows().next_back());
-        children.push(Element {
+        let mut search = Element {
             label: Some("Search".into()),
             value: Some(state.input.value().into()),
-            selection: Some(Selection {
-                anchor: caret,
-                focus: caret,
-            }),
+            selection: Some(Selection::caret(state.input.cursor())),
             actions: vec![ActionName::SetValue],
             bounds: search_area.and_then(bounds),
             ..Element::new(Role::Searchbox, "search")
-        });
+        };
+        let at = search.connect_list(table.as_ref(), row.as_deref(), !state.input_mode);
+        if state.input_mode || row.is_some() {
+            listed = Some(at);
+        }
+        children.push(search);
     }
-    let row = table.as_ref().and_then(regions::selected);
     children.extend(info_tabs);
     children.extend(table);
     let keys = state.get_key_bindings();
@@ -121,8 +126,10 @@ fn tree(state: &State<'_>) -> Option<Tree> {
         ..Element::new(Role::Text, "keys")
     });
     if let Some(details) = &drawn.details {
-        let lines = details.iter().enumerate().map(|(index, line)| Element {
-            label: Some(line.clone()),
+        // A string can be longer than a label.
+        let lines = details.iter().flat_map(|line| split_text(line));
+        let lines = lines.enumerate().map(|(index, line)| Element {
+            label: Some(line.into()),
             ..Element::new(Role::Text, format!("details {index}"))
         });
         children.push(Element {
@@ -135,12 +142,10 @@ fn tree(state: &State<'_>) -> Option<Tree> {
     let panel = |index: usize| drawn.panels.get(index).map(|panel| panel.title.to_string());
     let focus = if drawn.details.is_some() {
         Some("details".into())
-    } else if state.input_mode {
-        Some("search".into())
-    } else if state.tab == Tab::StaticAnalysis && state.block_index < 2 {
+    } else if !state.input_mode && state.tab == Tab::StaticAnalysis && state.block_index < 2 {
         panel(state.block_index)
     } else {
-        row.or_else(|| panel(0))
+        listed.or_else(|| panel(0))
     };
     Some(Tree {
         root: Element {
@@ -170,6 +175,8 @@ fn table(state: &State<'_>, region: &Region) -> Element {
             element.label = Some(spoken(state, &items[row]));
             element.row = Some(row);
             element.actions = vec![ActionName::Focus, ActionName::Click];
+            // The details.
+            element.has_popup = Some(Popup::Dialog);
         }
         // The header's cells come before any row, and keep their own texts.
         RegionKind::Cell if element.key.starts_with(ROW) => {
